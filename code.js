@@ -1,7 +1,8 @@
-/* ỨNG DỤNG KIỂM KÊ GPMB – code.js (v1.6: QR CCCD + Leaflet + KML VN-2000 + lọc/nhãn/chọn thửa) */
-const KEY='gpmb_kk_state_v1',VER=2,GEO_KEY='__geojson__';
+/* ỨNG DỤNG KIỂM KÊ GPMB – code.js v1.6 */
+const KEY='gpmb_kk_state_v1',VER=2,GEO_KEY='__geojson__',KML_MAX_MB=30;
 const TYPES=[['TS00','Đất','TS00 - Đất','m²','Tờ bản đồ, số thửa, ranh giới…','🟫'],['TS01','Nhà/CT','TS01 - Nhà, công trình','m²','Cấp nhà, số tầng, kết cấu, năm xây…','🏠'],['TS02','Cây trồng','TS02 - Cây trồng','cây','Đường kính, tuổi, giai đoạn…','🌳'],['TS03','Vật nuôi','TS03 - Vật nuôi','con','Giống, tuổi, trọng lượng…','🐄'],['TS04','Mộ phần','TS04 - Mộ phần','mộ','Loại mộ, vị trí…','🪦'],['TS05','Khác','TS05 - Tài sản khác','cái','Mô tả…','📦']];
 const LAND=['Đất ở','Đất nông nghiệp','Đất phi nông nghiệp khác','Đất chưa sử dụng'];
+const STATUSES=['Đã kiểm kê','Chưa kiểm kê','Đang tranh chấp','Khiếu nại'];
 const SUG={TS00:[],TS01:['Nhà ở cấp 4','Nhà 2 tầng','Nhà bếp','Chuồng trại','Giếng khoan','Hàng rào','Sân bê tông','Cổng'],TS02:['Keo','Bạch đàn','Cao su','Hồ tiêu','Cà phê','Xoan','Dừa','Mít','Xoài','Lúa','Ngô','Sắn'],TS03:['Trâu','Bò','Heo','Dê','Gà','Vịt','Cá ao'],TS04:['Mộ đất','Mộ xây','Mộ có kiến trúc đặc biệt'],TS05:[]};
 const ASSET_COLOR={'TS00':'#854d0e','TS01':'#dc2626','TS02':'#16a34a','TS03':'#d97706','TS04':'#7c3aed','TS05':'#0891b2'};
 const PHONE_RE=/^(\+84|0)[0-9\s.\-()]{8,14}$/;
@@ -25,7 +26,7 @@ const valueOf=code=>itemsOf(code).reduce((s,a)=>s+(+a.qty||0)*(+a.price||0),0);
 const svList=()=>Object.entries(S.surveys).filter(([c,s])=>!s.synced&&(s.ownerSig||s.witnessSig||s.witness));
 const hasXY=a=>a.lat!==''&&a.lat!=null&&a.lng!==''&&a.lng!=null&&!isNaN(+a.lat)&&!isNaN(+a.lng);
 function genCode(hc,t){let n=S.assets.filter(a=>a.household===hc&&String(a.type).startsWith(t)).length+1,c;do{c=hc+'_'+t+'_'+String(n++).padStart(3,'0')}while(S.assets.some(a=>a.code===c));return c}
-let R={n:'hh'},T={},GEO=null,QR_STREAM=null,QR_TIMER=null,SEL_MODE=false,SEL_IDS=new Set(),SHOW_PLOT_LABELS=true,LAND_FILTER=[],STATUS_FILTER=[];
+let R={n:'hh'},T={},GEO=null,QR_STREAM=null,QR_TIMER=null,SEL_MODE=false,SEL_IDS=new Set(),SHOW_PLOT_LABELS=true,LAND_FILTER=[],STATUS_FILTER=[],KML_ZONE='';
 function go(n,p={}){R={n,...p};window.scrollTo(0,0);render()}
 function render(){const m={hh:vList,detail:vDetail,hform:vHForm,item:vItem,sign:vSign,sync:vSync,set:vSet,map:vMap,qr:vQR}[R.n];$('#app').innerHTML=m()+tabbar();after()}
 const changed=()=>S.assets.filter(a=>(a.updated||0)>(S.settings.lastExport||0)).length;
@@ -59,7 +60,6 @@ function vDetail(){const h=H(R.id);if(!h)return vList();const L=itemsOf(h.code).
  <h3>Đã kiểm kê (${L.length})</h3>${L.length?L.map(a=>`<div class="card tap" onclick="go('item',{h:'${h.id}',t:'${String(a.type).slice(0,4)}',id:'${a.id}'})" style="display:flex;gap:10px;align-items:center"><img class="th" data-pid="${a.photoId||''}" alt=""><div style="flex:1"><b>${esc(a.name)}</b> <span class="sub2">${esc(a.type)}</span><div>${a.qty} ${esc(a.unit)} ${a.price?'• '+money(a.qty*a.price):''}</div><div class="sub2">${hasXY(a)?'📍 '+a.lat+', '+a.lng+(a.acc?' (±'+a.acc+'m)':'')+(a.locationSource?' • '+esc(a.locationSource):''):'⚠️ chưa có GPS'}</div></div></div>`).join(''):'<div class="card sub2">Chưa có mục nào.</div>'}
  <button class="btn" onclick="go('map',{hh:'${esc(h.code)}'})">🗺 Xem các mục của hộ trên bản đồ</button>
  <button class="btn ok" onclick="go('sign',{id:'${h.id}'})">✍ Biên bản kiểm kê & chữ ký ${sv.ownerSig?'✔':''}</button></div>`}
-/* ===== FORM MỤC KIỂM KÊ ===== */
 function stashForm(){const g=id=>{const e=$('#'+id);return e?e.value:undefined};T.form={land:g('i_land'),name:g('i_name'),qty:g('i_qty'),unit:g('i_unit'),desc:g('i_desc'),quality:g('i_quality'),price:g('i_price')}}
 function vItem(){const h=H(R.h),t=R.t,TY=TYP(t),a=R.id?A(R.id):null;
  if(!R.init){R.init=1;if(!R.keep)T={lat:a?a.lat:'',lng:a?a.lng:'',acc:a?a.acc:'',locationSource:a?a.locationSource:'',photoData:null}}
@@ -112,16 +112,19 @@ function vMap(){const pick=!!R.pick;
  ${pick?`<div class="map-bottom"><button class="btn" onclick="closeMap()">Hủy</button><button class="btn primary" onclick="usePicked()">Dùng vị trí này</button></div>`
  :`<div class="map-bottom col">
  <div class="row"><button class="btn ${SEL_MODE?'ok':''}" onclick="toggleSelectMode()">${SEL_MODE?'☑ Đang chọn thửa':'☑ Chọn thửa'}</button><button class="btn" onclick="clearSelection()">Xóa chọn</button></div>
- <div id="selBar" class="selbar"><b>Đã chọn: ${SEL_IDS.size} thửa</b><br>Tổng diện tích: <b id="selArea">${formatArea(totalSelectedArea())}</b></div>
+ <div id="selBar" class="selbar"><b>Đã chọn: ${SEL_IDS.size} thửa</b><br>Tổng diện tích: <b>${formatArea(totalSelectedArea())}</b></div>
  <div class="filter-group"><div class="filter-title">🔎 Lọc thửa đất</div>
  <div class="filter-title">Loại đất</div>
- ${['Đất ở','Đất nông nghiệp','Đất phi nông nghiệp khác','Đất chưa sử dụng'].map(x=>`<label class="chk"><input type="checkbox" class="land-filter" value="${x}" ${LAND_FILTER.includes(x)?'checked':''} onchange="applyCheckboxFilter()"><span>${x}</span></label>`).join('')}
+ ${LAND.map(x=>`<label class="chk"><input type="checkbox" class="land-filter" value="${x}" ${LAND_FILTER.includes(x)?'checked':''} onchange="applyCheckboxFilter()"><span>${x}</span></label>`).join('')}
  <div class="filter-title" style="margin-top:8px">Trạng thái</div>
- ${['Đã kiểm kê','Chưa kiểm kê','Đang tranh chấp','Khiếu nại'].map(x=>`<label class="chk"><input type="checkbox" class="status-filter" value="${x}" ${STATUS_FILTER.includes(x)?'checked':''} onchange="applyCheckboxFilter()"><span>${x}</span></label>`).join('')}
- <div class="row" style="margin-top:8px"><button class="btn primary" onclick="applyCheckboxFilter()">Áp dụng lọc</button><button class="btn" onclick="clearCheckboxFilter()">Xóa lọc</button></div>
+ ${STATUSES.map(x=>`<label class="chk"><input type="checkbox" class="status-filter" value="${x}" ${STATUS_FILTER.includes(x)?'checked':''} onchange="applyCheckboxFilter()"><span>${x}</span></label>`).join('')}
+ <button class="btn" onclick="clearCheckboxFilter()" style="margin-top:6px">Xóa lọc</button>
  <div class="sub2" id="filterInfo">${filterInfoText()}</div></div>
- <div class="row"><button class="btn ${SHOW_PLOT_LABELS?'ok':''}" onclick="togglePlotLabels()">🏷 Nhãn thửa</button><button class="btn" onclick="$('#kmlFile').click()">📥 Nhập KML VN-2000</button></div>
- <div class="row"><button class="btn" onclick="$('#geoFile').click()">📥 Nhập GeoJSON WGS84</button><button class="btn" onclick="clearGeo()">Xóa ranh giới</button></div>
+ <div class="row"><button class="btn ${SHOW_PLOT_LABELS?'ok':''}" onclick="togglePlotLabels()">🏷 Nhãn thửa</button></div>
+ <label style="margin:2px 0">Múi VN-2000 của file KML</label>
+ <select id="kmlZone" onchange="KML_ZONE=this.value"><option value="">— Chọn múi VN-2000 —</option><option value="103">TM-3 103°00′</option><option value="103.5">TM-3 103°30′</option><option value="104">TM-3 104°00′</option><option value="104.5">TM-3 104°30′</option><option value="105">TM-3 105°00′</option><option value="105.5">TM-3 105°30′</option><option value="106">TM-3 106°00′</option><option value="106.5">TM-3 106°30′</option><option value="107">TM-3 107°00′</option><option value="107.5">TM-3 107°30′</option></select>
+ <div class="row"><button class="btn" onclick="$('#kmlFile').click()">📥 Nhập KML VN-2000</button><button class="btn" onclick="$('#geoFile').click()">📥 Nhập GeoJSON WGS84</button></div>
+ <button class="btn" onclick="clearGeo()">Xóa ranh giới</button>
  <input type="file" id="kmlFile" hidden accept=".kml,application/vnd.google-earth.kml+xml" onchange="readKML(this)">
  <input type="file" id="geoFile" hidden accept=".geojson,.json,application/geo+json,application/json" onchange="readGeoJSON(this)">
  <div class="sub2" id="geoInfo">${S.settings.geoName?'Ranh giới: '+esc(S.settings.geoName):'Chưa nhập ranh giới dự án'}</div></div>`}
@@ -129,55 +132,56 @@ function vMap(){const pick=!!R.pick;
 function closeMap(){if(R.pick){go('item',{h:R.h,t:R.t,id:R.id,keep:true})}else go('hh')}
 function initMap(){const el=$('#map');if(!el)return;if(typeof L==='undefined'){el.innerHTML='<p class="sub2" style="padding:16px">Không tải được thư viện bản đồ Leaflet. Cần kết nối Internet ở lần mở đầu tiên (sau đó ứng dụng lưu lại để dùng offline).</p>';return}
  if(MAP){MAP.remove();MAP=null}PICK_MARKER=null;PENDING=null;GEO_LAYER=null;AST_LAYER=null;ME_LAYER=null;
- MAP=L.map('map',{zoomControl:false,tap:true,tapTolerance:20,maxZoom:19});
+ MAP=L.map('map',{zoomControl:false,tap:true,tapTolerance:20,maxZoom:19,preferCanvas:true});
  const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(MAP);
  osm.on('tileerror',()=>{if(!MAP._te){MAP._te=1;toast('Không tải được nền bản đồ (cần Internet). Ranh giới và điểm vẫn hiển thị.',5000)}});
  const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Ảnh vệ tinh © Esri'});
  L.control.layers({'Bản đồ':osm,'Vệ tinh':sat},null,{position:'topright'}).addTo(MAP);
  MAP.setView([16.75,107.2],12);drawGeo(true);drawAssets(true);
  if(R.pick&&hasXY(T)){showPending(+T.lat,+T.lng,T.acc,T.locationSource||'GPS',true)}
- MAP.on('click',e=>showPending(e.latlng.lat,e.latlng.lng,'','Bản đồ',false));
+ MAP.on('click',e=>{if(!SEL_MODE||R.pick)showPending(e.latlng.lat,e.latlng.lng,'','Bản đồ',false)});
+ const z=$('#kmlZone');if(z&&KML_ZONE)z.value=KML_ZONE;
  setTimeout(()=>MAP&&MAP.invalidateSize(),200)}
-function plotLabel(feature){const p=feature.properties||{};const plot=p.so_thua||p.SoThua||p.thua||p.plot||p.Plot||p.soThua||p['Số thửa']||p['SỐ THỬA'];if(plot!==undefined&&plot!==null&&String(plot).trim()!=='')return String(plot).trim();const name=p.name||p.Name||p.ten||p.Ten||p['Tên thửa'];return name!==undefined&&name!==null&&String(name).trim()!==''?String(name).trim():''}
+function plotLabel(f){const p=f.properties||{};const pl=p.so_thua||p.SoThua||p.thua||p.plot||p.Plot||p.soThua||p['Số thửa']||p['SỐ THỬA'];if(pl!==undefined&&pl!==null&&String(pl).trim()!=='')return String(pl).trim();const n=p.name||p.Name||p.ten||p.Ten||p['Tên thửa'];return n!==undefined&&n!==null&&String(n).trim()!==''?String(n).trim():''}
 function getLandType(f){const p=f.properties||{};return String(p.loai_dat||p.LoaiDat||p.land_type||p.landType||p['Loại đất']||p['LOẠI ĐẤT']||'').trim()}
 function getStatus(f){const p=f.properties||{};return String(p.trang_thai||p.TrangThai||p.status||p.Status||p['Trạng thái']||p['TRẠNG THÁI']||'').trim()}
-function normText(v){return String(v||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim()}
-function matchFilter(f){const land=normText(getLandType(f)),status=normText(getStatus(f));const okLand=!LAND_FILTER.length||LAND_FILTER.some(x=>land.includes(normText(x)));const okStatus=!STATUS_FILTER.length||STATUS_FILTER.some(x=>status.includes(normText(x)));return okLand&&okStatus}
+function normText(v){return String(v||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').trim()}
+function matchFilter(f){const land=normText(getLandType(f)),st=normText(getStatus(f));const okL=!LAND_FILTER.length||LAND_FILTER.some(x=>land.includes(normText(x)));const okS=!STATUS_FILTER.length||STATUS_FILTER.some(x=>st.includes(normText(x)));return okL&&okS}
 function filterInfoText(){if(!LAND_FILTER.length&&!STATUS_FILTER.length)return 'Đang hiển thị tất cả thửa đất.';let t='Đang lọc: ';if(LAND_FILTER.length)t+='Loại đất: '+LAND_FILTER.join(', ');if(STATUS_FILTER.length){if(LAND_FILTER.length)t+=' • ';t+='Trạng thái: '+STATUS_FILTER.join(', ')}return t}
-function applyCheckboxFilter(){LAND_FILTER=Array.from(document.querySelectorAll('.land-filter:checked')).map(x=>x.value);STATUS_FILTER=Array.from(document.querySelectorAll('.status-filter:checked')).map(x=>x.value);drawGeo(false);const i=$('#filterInfo');if(i)i.textContent=filterInfoText();toast('Đã áp dụng bộ lọc thửa đất')}
+function applyCheckboxFilter(){LAND_FILTER=Array.from(document.querySelectorAll('.land-filter:checked')).map(x=>x.value);STATUS_FILTER=Array.from(document.querySelectorAll('.status-filter:checked')).map(x=>x.value);drawGeo(false);const i=$('#filterInfo');if(i)i.textContent=filterInfoText()}
 function clearCheckboxFilter(){LAND_FILTER=[];STATUS_FILTER=[];document.querySelectorAll('.land-filter,.status-filter').forEach(x=>x.checked=false);drawGeo(false);const i=$('#filterInfo');if(i)i.textContent=filterInfoText();toast('Đã xóa bộ lọc thửa đất')}
-function labelColorClass(f){const p=f.properties||{};const land=normText(getLandType(f)),status=normText(getStatus(f));
- if(status){if(status.includes('tranh chap')||status.includes('kieu nai'))return 'label-danger';if(status.includes('da kiem ke')||status.includes('hoan tat'))return 'label-ok';if(status.includes('chua kiem ke')||status.includes('cho kiem ke'))return 'label-warn'}
- if(land){if(land.includes('dat o'))return 'label-residential';if(land.includes('nong nghiep')&&!land.includes('phi nong'))return 'label-agriculture';if(land.includes('phi nong nghiep'))return 'label-other';if(land.includes('chua su dung'))return 'label-unused'}
+function labelColorClass(f){const land=normText(getLandType(f)),st=normText(getStatus(f));
+ if(st){if(st.includes('tranh chap')||st.includes('kieu nai'))return 'label-danger';if(st.includes('chua kiem ke')||st.includes('cho kiem ke'))return 'label-warn';if(st.includes('da kiem ke')||st.includes('hoan tat'))return 'label-ok'}
+ if(land){if(land.includes('phi nong nghiep'))return 'label-other';if(land.includes('nong nghiep'))return 'label-agriculture';if(land.includes('dat o'))return 'label-residential';if(land.includes('chua su dung'))return 'label-unused'}
  return 'label-default'}
 function featureKey(f,i){const p=f.properties||{};return String(p.id||p.ID||p.code||p.Code||p.so_thua||p.SoThua||p.thua||p.plot||p.name||p.Name||'F'+i)}
 function isPolygon(f){const g=f.geometry;return !!g&&(g.type==='Polygon'||g.type==='MultiPolygon')}
 function featureArea(f){if(!window.turf||!isPolygon(f))return 0;try{return turf.area(f)}catch(e){return 0}}
-function totalSelectedArea(){if(!GEO)return 0;let total=0;(GEO.features||[]).forEach((f,i)=>{if(SEL_IDS.has(featureKey(f,i)))total+=featureArea(f)});return total}
+function totalSelectedArea(){if(!GEO)return 0;let t=0;(GEO.features||[]).forEach((f,i)=>{if(SEL_IDS.has(featureKey(f,i)))t+=featureArea(f)});return t}
 function formatArea(m2){const n=Number(m2||0);return n>=10000?(n/10000).toLocaleString('vi-VN',{maximumFractionDigits:4})+' ha ('+n.toLocaleString('vi-VN',{maximumFractionDigits:2})+' m²)':n.toLocaleString('vi-VN',{maximumFractionDigits:2})+' m²'}
 function updateSelBar(){const b=$('#selBar');if(b)b.innerHTML=`<b>Đã chọn: ${SEL_IDS.size} thửa</b><br>Tổng diện tích: <b>${formatArea(totalSelectedArea())}</b>`}
-function toggleSelectMode(){SEL_MODE=!SEL_MODE;if(!SEL_MODE)clearSelection();drawGeo(false);render()}
+function toggleSelectMode(){SEL_MODE=!SEL_MODE;if(!SEL_MODE)SEL_IDS.clear();render()}
 function clearSelection(){SEL_IDS.clear();drawGeo(false);updateSelBar()}
 function togglePlotLabels(){SHOW_PLOT_LABELS=!SHOW_PLOT_LABELS;drawGeo(false);toast(SHOW_PLOT_LABELS?'Đã hiển thị nhãn số thửa':'Đã ẩn nhãn số thửa')}
+const SEL_STYLE={color:'#b45309',weight:4,opacity:1,fillColor:'#f59e0b',fillOpacity:.35},BASE_STYLE={color:'#1d4ed8',weight:3,opacity:.9,fillColor:'#3b82f6',fillOpacity:.12};
+function onEachGeo(f,l){const i=(GEO.features||[]).indexOf(f),key=featureKey(f,i);
+ if(l.setStyle)l.setStyle(SEL_IDS.has(key)?SEL_STYLE:BASE_STYLE);
+ l.on('click',()=>{if(!SEL_MODE)return;if(SEL_IDS.has(key)){SEL_IDS.delete(key);l.setStyle&&l.setStyle(BASE_STYLE)}else{SEL_IDS.add(key);l.setStyle&&l.setStyle(SEL_STYLE)}updateSelBar()});
+ const p=f.properties||{},title=p.name||p.Name||p.ten||p.so_thua||p.SoThua||p.thua||p.plot||'Thửa đất / ranh giới',area=featureArea(f);
+ const rows=Object.keys(p).filter(k=>p[k]!==null&&p[k]!==undefined&&p[k]!=='').map(k=>`<tr><td style="padding:3px 6px;border:1px solid #cbd5e1;font-weight:600;white-space:nowrap">${esc(k)}</td><td style="padding:3px 6px;border:1px solid #cbd5e1">${esc(typeof p[k]==='object'?JSON.stringify(p[k]):p[k])}</td></tr>`).join('');
+ l.bindPopup(`<div style="min-width:220px;max-width:320px"><b>${esc(title)}</b>${area?`<br>Diện tích tính từ ranh giới: <b>${formatArea(area)}</b>`:''}${rows?`<table style="border-collapse:collapse;width:100%;margin-top:6px;font-size:12px">${rows}</table>`:''}${SEL_MODE?'<br><span class="sub2">Chế độ chọn thửa đang bật</span>':''}</div>`,{maxWidth:320,autoPan:true});
+ const lb=plotLabel(f);if(SHOW_PLOT_LABELS&&lb&&l.getBounds)l.bindTooltip(lb,{permanent:true,direction:'center',className:'plot-label '+labelColorClass(f),opacity:1})}
 function drawGeo(fit){if(!MAP)return;if(GEO_LAYER){MAP.removeLayer(GEO_LAYER);GEO_LAYER=null}if(!GEO)return;
- try{GEO_LAYER=L.geoJSON(GEO,{filter:(f)=>matchFilter(f),style:()=>({color:'#1d4ed8',weight:3,opacity:.9,fillColor:'#3b82f6',fillOpacity:.12}),pointToLayer:(f,ll)=>L.circleMarker(ll,{radius:7,color:'#fff',weight:2,fillColor:'#1d4ed8',fillOpacity:1}),onEachFeature:(f,l)=>{const i=(GEO.features||[]).indexOf(f),key=featureKey(f,i),sel=SEL_IDS.has(key);
-  const base={color:'#1d4ed8',weight:3,opacity:.9,fillColor:'#3b82f6',fillOpacity:.12};l.options.originalStyle=base;
-  l.setStyle(sel?{color:'#b45309',weight:4,opacity:1,fillColor:'#f59e0b',fillOpacity:.35}:base);
-  l.on('click',()=>{if(!SEL_MODE)return;if(SEL_IDS.has(key)){SEL_IDS.delete(key);l.setStyle(base)}else{SEL_IDS.add(key);l.setStyle({color:'#b45309',weight:4,opacity:1,fillColor:'#f59e0b',fillOpacity:.35})}updateSelBar()});
-  const p=f.properties||{},title=p.name||p.Name||p.ten||p.so_thua||p.SoThua||p.thua||p.plot||'Thửa đất / ranh giới',area=featureArea(f);
-  let html=`<div style="min-width:220px;max-width:320px"><b>${esc(title)}</b>`;
-  if(area)html+=`<br>Diện tích tính từ ranh giới: <b>${formatArea(area)}</b>`;
-  if(SEL_MODE)html+=`<br><span class="sub2">Bấm để ${sel?'bỏ chọn':'chọn'} thửa này</span>`;
-  html+='</div>';l.bindPopup(html,{maxWidth:320,autoPan:true});
-  const label=plotLabel(f);if(SHOW_PLOT_LABELS&&label)l.bindTooltip(label,{permanent:true,direction:'center',className:'plot-label '+labelColorClass(f),opacity:1});
- }}).addTo(MAP);GEO_LAYER.bringToBack();
- if(fit&&!R.hh&&GEO_LAYER.getBounds&&GEO_LAYER.getBounds().isValid())MAP.fitBounds(GEO_LAYER.getBounds(),{padding:[30,30]})}catch(e){toast('GeoJSON/KML không hiển thị được: '+e.message)}}
-function drawAssets(fit){if(!MAP)return;if(AST_LAYER){MAP.removeLayer(AST_LAYER);AST_LAYER=null}const f=($('#mFilter')||{}).value||'';
- const pts=S.assets.filter(a=>hasXY(a)&&(!f||String(a.type).startsWith(f))&&(!R.hh||a.household===R.hh));AST_LAYER=L.layerGroup().addTo(MAP);
+ try{GEO_LAYER=L.geoJSON(null,{filter:f=>matchFilter(f),style:()=>BASE_STYLE,pointToLayer:(f,ll)=>L.circleMarker(ll,{radius:7,color:'#fff',weight:2,fillColor:'#1d4ed8',fillOpacity:1}),onEachFeature:onEachGeo}).addTo(MAP);
+  const feats=GEO.type==='FeatureCollection'?GEO.features:[GEO];let idx=0;const L0=GEO_LAYER;
+  (function next(){if(GEO_LAYER!==L0)return;const part=feats.slice(idx,idx+200);if(part.length)L0.addData({type:'FeatureCollection',features:part});idx+=200;
+   if(idx<feats.length)setTimeout(next,0);else{L0.bringToBack();if(fit&&!R.hh&&L0.getBounds&&L0.getBounds().isValid())MAP.fitBounds(L0.getBounds(),{padding:[30,30]})}})()}
+ catch(e){toast('GeoJSON/KML không hiển thị được: '+e.message)}}
+function drawAssets(fit){if(!MAP)return;if(AST_LAYER){MAP.removeLayer(AST_LAYER);AST_LAYER=null}
+ const pts=S.assets.filter(a=>hasXY(a)&&(!R.hh||a.household===R.hh));AST_LAYER=L.layerGroup().addTo(MAP);
  pts.forEach(a=>{const tc=String(a.type).slice(0,4),c=ASSET_COLOR[tc]||'#1d4ed8',ty=TYP(tc)||[],h=S.households.find(x=>x.code===a.household)||{};
   L.circleMarker([+a.lat,+a.lng],{radius:10,color:'#fff',weight:2,fillColor:c,fillOpacity:.95}).addTo(AST_LAYER).bindPopup(`<div style="min-width:190px"><b>${ty[5]||'📍'} ${esc(a.name)}</b><br><span class="sub2">${esc(a.type)}</span><br>Số lượng: <b>${esc(a.qty)} ${esc(a.unit)}</b><br>${a.price?'Giá trị: <b>'+money(a.qty*a.price)+'</b><br>':''}Hộ: <b>${esc(h.name||a.household)}</b> (${esc(a.household)})<br>${h.phone?'ĐT: <a href="tel:'+esc(String(h.phone).replace(/[^\d+]/g,''))+'">'+esc(h.phone)+'</a><br>':''}Ngày: ${esc(a.date||'')} • ${esc(a.surveyor||'')}<br>${(+a.lat).toFixed(6)}, ${(+a.lng).toFixed(6)}${a.locationSource?' ('+esc(a.locationSource)+')':''}<br><a href="https://www.google.com/maps/dir/?api=1&destination=${a.lat},${a.lng}" target="_blank" rel="noopener">Chỉ đường</a></div>`)});
- if(fit&&pts.length&&(R.hh||!GEO)){const b=AST_LAYER.getBounds?AST_LAYER.getBounds():null;if(b&&b.isValid())MAP.fitBounds(b,{padding:[40,40],maxZoom:18})}
- else if(fit&&!pts.length&&!GEO&&!R.pick){}}
+ if(fit&&pts.length&&(R.hh||!GEO)){const b=L.featureGroup(AST_LAYER.getLayers()).getBounds();if(b&&b.isValid())MAP.fitBounds(b,{padding:[40,40],maxZoom:18})}}
 function showPending(lat,lng,acc,src,silent){if(!MAP)return;lat=+(+lat).toFixed(6);lng=+(+lng).toFixed(6);if(PICK_MARKER)MAP.removeLayer(PICK_MARKER);
  PICK_MARKER=L.circleMarker([lat,lng],{radius:12,color:'#fff',weight:3,fillColor:'#1d4ed8',fillOpacity:1}).addTo(MAP).bindPopup('<b>Vị trí đã chọn</b><br>Vĩ độ: '+lat+'<br>Kinh độ: '+lng+(acc?'<br>Sai số ±'+acc+' m':''));
  PENDING={lat,lng,acc:acc||'',src};if(!silent){PICK_MARKER.openPopup();if(!R.pick)toast('Tọa độ: '+lat+', '+lng)}}
@@ -186,36 +190,45 @@ function usePicked(){if(!PENDING)return toast('Chưa chọn vị trí trên bả
 function mapLocate(){if(!MAP)return;toast('Đang lấy GPS…');getPos(p=>{const ll=[p.coords.latitude,p.coords.longitude],acc=Math.round(p.coords.accuracy);if(ME_LAYER)MAP.removeLayer(ME_LAYER);ME_LAYER=L.layerGroup().addTo(MAP);L.circle(ll,{radius:acc,color:'#2563eb',weight:1,fillColor:'#2563eb',fillOpacity:.12}).addTo(ME_LAYER);L.circleMarker(ll,{radius:8,color:'#fff',weight:2,fillColor:'#2563eb',fillOpacity:1}).addTo(ME_LAYER).bindPopup('Vị trí GPS hiện tại<br>Sai số ±'+acc+' m');MAP.setView(ll,18);if(R.pick)showPending(ll[0],ll[1],acc,'GPS',true);toast('GPS: sai số ±'+acc+' m')},e=>toast(gpsErrorMessage(e),6000))}
 /* ===== KML VN-2000 / GEOJSON ===== */
 const VN2000_DEFS={'103':'+proj=tmerc +lat_0=0 +lon_0=103 +k=0.9999 +x_0=500000 +y_0=0 +ellps=WGS84 +towgs84=-191.90441429,-39.30318279,-111.45032835,-0.00928836,0.01975479,-0.00427372,0.252906278 +units=m +no_defs','103.5':'+proj=tmerc +lat_0=0 +lon_0=103.5 +k=0.9999 +x_0=500000 +y_0=0 +ellps=WGS84 +towgs84=-191.90441429,-39.30318279,-111.45032835,-0.00928836,0.01975479,-0.00427372,0.252906278 +units=m +no_defs','104':'+proj=tmerc +lat_0=0 +lon_0=104 +k=0.9999 +x_0=500000 +y_0=0 +ellps=WGS84 +towgs84=-191.90441429,-39.30318279,-111.45032835,-0.00928836,0.01975479,-0.00427372,0.252906278 +units=m +no_defs','104.5':'+proj=tmerc +lat_0=0 +lon_0=104.5 +k=0.9999 +x_0=500000 +y_0=0 +ellps=WGS84 +towgs84=-191.90441429,-39.30318279,-111.45032835,-0.00928836,0.01975479,-0.00427372,0.252906278 +units=m +no_defs','105':'+proj=tmerc +lat_0=0 +lon_0=105 +k=0.9999 +x_0=500000 +y_0=0 +ellps=WGS84 +towgs84=-191.90441429,-39.30318279,-111.45032835,-0.00928836,0.01975479,-0.00427372,0.252906278 +units=m +no_defs','105.5':'+proj=tmerc +lat_0=0 +lon_0=105.5 +k=0.9999 +x_0=500000 +y_0=0 +ellps=WGS84 +towgs84=-191.90441429,-39.30318279,-111.45032835,-0.00928836,0.01975479,-0.00427372,0.252906278 +units=m +no_defs','106':'+proj=tmerc +lat_0=0 +lon_0=106 +k=0.9999 +x_0=500000 +y_0=0 +ellps=WGS84 +towgs84=-191.90441429,-39.30318279,-111.45032835,-0.00928836,0.01975479,-0.00427372,0.252906278 +units=m +no_defs','106.5':'+proj=tmerc +lat_0=0 +lon_0=106.5 +k=0.9999 +x_0=500000 +y_0=0 +ellps=WGS84 +towgs84=-191.90441429,-39.30318279,-111.45032835,-0.00928836,0.01975479,-0.00427372,0.252906278 +units=m +no_defs','107':'+proj=tmerc +lat_0=0 +lon_0=107 +k=0.9999 +x_0=500000 +y_0=0 +ellps=WGS84 +towgs84=-191.90441429,-39.30318279,-111.45032835,-0.00928836,0.01975479,-0.00427372,0.252906278 +units=m +no_defs','107.5':'+proj=tmerc +lat_0=0 +lon_0=107.5 +k=0.9999 +x_0=500000 +y_0=0 +ellps=WGS84 +towgs84=-191.90441429,-39.30318279,-111.45032835,-0.00928836,0.01975479,-0.00427372,0.252906278 +units=m +no_defs'};
-function convertVN2000(geojson,zone){if(!window.proj4)throw new Error('Chưa tải được thư viện proj4');const def=VN2000_DEFS[zone];if(!def)throw new Error('Chưa chọn múi VN-2000');const tr=proj4(def,'EPSG:4326');
- const cc=c=>typeof c[0]==='number'?(p=>[p[0],p[1],c[2]??0])(tr.forward([c[0],c[1]])):c.map(cc);
- const cg=g=>{if(!g)return g;const t=g.type;if(t==='Point')return{type:t,coordinates:cc(g.coordinates)};if(['MultiPoint','LineString','MultiLineString','Polygon','MultiPolygon'].includes(t))return{type:t,coordinates:cc(g.coordinates)};if(t==='GeometryCollection')return{type:t,geometries:g.geometries.map(cg)};return g};
+function convertVN2000(gj,zone){if(!window.proj4)throw new Error('Chưa tải được thư viện proj4');const def=VN2000_DEFS[zone];if(!def)throw new Error('Chưa chọn múi VN-2000');const tr=proj4(def,'EPSG:4326');
+ const cc=c=>typeof c[0]==='number'?(p=>[p[0],p[1]])(tr.forward([c[0],c[1]])):c.map(cc);
+ const cg=g=>{if(!g)return g;const t=g.type;if(t==='GeometryCollection')return{type:t,geometries:g.geometries.map(cg)};return{type:t,coordinates:cc(g.coordinates)}};
  const cf=f=>({type:'Feature',properties:f.properties||{},geometry:cg(f.geometry)});
- if(geojson.type==='FeatureCollection')return{type:'FeatureCollection',features:geojson.features.map(cf)};if(geojson.type==='Feature')return cf(geojson);return cg(geojson)}
-function readKML(input){const f=input.files[0];if(!f)return;const zone=(document.getElementById('kmlZone')||{}).value;if(!zone){toast('Hãy chọn múi VN-2000');input.value='';return}
- const rd=new FileReader();rd.onload=async ev=>{try{const doc=new DOMParser().parseFromString(ev.target.result,'text/xml');const gj=toGeoJSON.kml(doc);if(!gj.features||!gj.features.length){toast('File KML không có ranh giới hoặc đối tượng');return}
-  GEO=convertVN2000(gj,zone);await putPhoto(GEO_KEY,GEO);S.settings.geoName=f.name+' (VN-2000 → WGS84)';save();drawGeo(true);const gi=$('#geoInfo');if(gi)gi.textContent='Ranh giới: '+f.name;toast('Đã nhập KML VN-2000 và chuyển sang WGS84: '+f.name)}catch(e){toast('Lỗi đọc KML: '+e.message,6000)}};rd.onerror=()=>toast('Không đọc được file KML');rd.readAsText(f,'UTF-8');input.value=''}
+ if(gj.type==='FeatureCollection')return{type:'FeatureCollection',features:gj.features.map(cf)};if(gj.type==='Feature')return cf(gj);return cg(gj)}
+const waitFrame=()=>new Promise(r=>setTimeout(r,0));
+function showProg(msg){let b=document.getElementById('kmlProgress');if(!b){b=document.createElement('div');b.id='kmlProgress';b.className='kml-progress';document.body.appendChild(b)}b.textContent='⏳ '+msg}
+function hideProg(){const b=document.getElementById('kmlProgress');if(b)b.remove()}
+function readText(file){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(new Error('Không đọc được file'));r.readAsText(file,'UTF-8')})}
+async function readKML(input){const f=input.files[0];if(!f)return;input.value='';const zone=(document.getElementById('kmlZone')||{}).value||KML_ZONE;
+ if(!zone)return toast('Hãy chọn múi VN-2000 trước khi nhập KML',5000);
+ const mb=f.size/1048576;if(mb>KML_MAX_MB)return toast('File KML quá lớn ('+mb.toFixed(1)+' MB, tối đa '+KML_MAX_MB+' MB). Hãy bỏ ảnh/style, đơn giản hóa hoặc chia nhỏ theo tờ bản đồ.',9000);
+ try{showProg('Đang đọc file KML…');const txt=await readText(f);await waitFrame();showProg('Đang phân tích KML…');
+  const doc=new DOMParser().parseFromString(txt,'text/xml');if(doc.querySelector('parsererror'))throw new Error('File KML không đúng định dạng XML');
+  if(typeof toGeoJSON==='undefined')throw new Error('Chưa tải được thư viện toGeoJSON');
+  const gj=toGeoJSON.kml(doc);if(!gj.features||!gj.features.length)throw new Error('File KML không có ranh giới hoặc đối tượng');
+  await waitFrame();showProg('Đang chuyển VN-2000 → WGS84 ('+gj.features.length+' đối tượng)…');await waitFrame();
+  const out=convertVN2000(gj,zone);const c=firstCoord(out);if(c&&!(c[0]>=100&&c[0]<=112&&c[1]>=8&&c[1]<=24))throw new Error('Tọa độ sau chuyển đổi nằm ngoài Việt Nam – hãy kiểm tra lại múi VN-2000 hoặc file đã là WGS84');
+  GEO=out;await putPhoto(GEO_KEY,GEO);S.settings.geoName=f.name+' (VN-2000 TM-3 '+zone+'° → WGS84, '+out.features.length+' đối tượng)';save();hideProg();drawGeo(true);const gi=$('#geoInfo');if(gi)gi.textContent='Ranh giới: '+S.settings.geoName;toast('Đã nhập KML: '+out.features.length+' đối tượng',5000)}
+ catch(e){hideProg();toast('Lỗi đọc KML: '+e.message,8000)}}
 function readGeoJSON(input){const f=input.files[0];if(!f)return;const rd=new FileReader();rd.onload=async ev=>{try{const g=JSON.parse(ev.target.result);if(!g||GEO_TYPES.indexOf(g.type)<0){toast('File không phải GeoJSON hợp lệ');return}
   const c=firstCoord(g);if(c&&!(c[0]>=100&&c[0]<=112&&c[1]>=8&&c[1]<=24)&&!confirm('Tọa độ trong file ('+c[0]+', '+c[1]+') có vẻ KHÔNG phải WGS84 (kinh độ, vĩ độ) của Việt Nam. Có thể là VN-2000/UTM cần chuyển đổi trước. Vẫn nhập?'))return;
   GEO=g;await putPhoto(GEO_KEY,g);S.settings.geoName=f.name;save();drawGeo(true);const gi=$('#geoInfo');if(gi)gi.textContent='Ranh giới: '+f.name;toast('Đã đọc ranh giới: '+f.name)}catch(err){toast('Lỗi đọc GeoJSON: '+err.message,5000)}};rd.onerror=()=>toast('Không đọc được file');rd.readAsText(f,'UTF-8');input.value=''}
-async function clearGeo(){if(!GEO&&!S.settings.geoName)return toast('Chưa có ranh giới');if(!confirm('Xóa ranh giới dự án đã nhập khỏi ứng dụng?'))return;GEO=null;await delPhoto(GEO_KEY);S.settings.geoName='';save();if(GEO_LAYER&&MAP){MAP.removeLayer(GEO_LAYER);GEO_LAYER=null}const gi=$('#geoInfo');if(gi)gi.textContent='Chưa nhập ranh giới dự án';toast('Đã xóa ranh giới dự án')}
+async function clearGeo(){if(!GEO&&!S.settings.geoName)return toast('Chưa có ranh giới');if(!confirm('Xóa ranh giới dự án đã nhập khỏi ứng dụng?'))return;GEO=null;SEL_IDS.clear();await delPhoto(GEO_KEY);S.settings.geoName='';save();if(GEO_LAYER&&MAP){MAP.removeLayer(GEO_LAYER);GEO_LAYER=null}const gi=$('#geoInfo');if(gi)gi.textContent='Chưa nhập ranh giới dự án';updateSelBar();toast('Đã xóa ranh giới dự án')}
 function openMapPicker(){stashForm();go('map',{pick:true,h:R.h,t:R.t,id:R.id})}
 /* ===== QUÉT QR CĂN CƯỚC ===== */
-function vQR(){return `<div class="map-screen"><div class="map-top"><button class="back" onclick="closeCCCD()">‹</button><h1>Quét QR căn cước</h1></div><div class="map-tip">Đưa mặt sau CCCD vào khung, giữ ổn định 1–3 giây. Kiểm tra kỹ thông tin trước khi lưu.</div><video id="qrVideo" autoplay muted playsinline style="flex:1;object-fit:cover;background:#000"></video><div class="map-bottom"><button class="btn" onclick="closeCCCD()">Hủy</button></div></div>`}
-function openCCCD(){go('qr',{h:R.h,id:R.id})}
+function vQR(){return `<div class="map-screen"><div class="map-top"><button class="back" onclick="closeCCCD()">‹</button><h1>Quét QR căn cước</h1></div><div class="map-tip">Đưa mặt sau CCCD vào khung, giữ ổn định 1–3 giây. Kiểm tra kỹ thông tin trước khi lưu.</div><video id="qrVideo" autoplay muted playsinline></video><div class="map-bottom"><button class="btn" onclick="closeCCCD()">Hủy</button></div></div>`}
+function openCCCD(){go('qr',{id:R.id,form:collectH()})}
+function collectH(){const g=id=>{const e=$('#'+id);return e?e.value:''};return{code:g('h_code'),name:g('h_name'),cccd:g('h_cccd'),dob:g('h_dob'),gender:g('h_gender'),phone:g('h_phone'),phone2:g('h_phone2'),address:g('h_addr'),village:g('h_village'),map:g('h_map'),plot:g('h_plot'),project:g('h_proj')}}
 async function startQR(){const video=document.getElementById('qrVideo');if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){toast('Thiết bị hoặc trình duyệt không hỗ trợ camera');closeCCCD();return}
-try{QR_STREAM=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});video.srcObject=QR_STREAM;await video.play();scanQR(video)}catch(e){toast('Không mở được camera: '+e.message,6000);closeCCCD()}}
-function scanQR(video){const canvas=document.createElement('canvas');const ctx=canvas.getContext('2d',{willReadFrequently:true});QR_TIMER=setInterval(()=>{if(!video.videoWidth)return;const w=Math.min(640,video.videoWidth),h=Math.round(video.videoHeight*w/video.videoWidth);canvas.width=w;canvas.height=h;ctx.drawImage(video,0,0,w,h);const img=ctx.getImageData(0,0,w,h);let res=null;try{res=jsQR(img.data,w,h,{inversionAttempts:'dontInvert'})}catch(e){}if(res&&res.data){if(applyCCCD(res.data)){stopQR();closeCCCD();toast('Đã đọc thông tin từ QR căn cước')}}},250)}
-function applyCCCD(raw){const text=String(raw||'').trim();if(!text.includes('|')){toast('Mã QR không đúng định dạng căn cước');return false}
-const p=text.split('|');const v=i=>(p[i]||'').trim();const cccd=v(0),name=v(2),birth=v(3),gender=v(4),address=v(5);
-const set=(id,val)=>{const el=document.getElementById(id);if(el&&val)el.value=val};
-set('h_cccd',cccd);set('h_name',name);set('h_addr',address);
-if(gender==='Nam')set('h_gender','Nam');else if(gender==='Nữ')set('h_gender','Nữ');
-if(birth){const d=parseVNDate(birth);if(d)set('h_dob',d)}
-if(!cccd||!/^\d{12}$/.test(cccd)){toast('Đã đọc QR nhưng CCCD không hợp lệ – hãy kiểm tra');return true}
-return true}
-function parseVNDate(v){const m=String(v).match(/^(\d{2})\/(\d{2})\/(\d{4})$/);return m?`${m[3]}-${m[2]}-${m[1]}`:''}
+ if(typeof jsQR==='undefined'){toast('Chưa tải được thư viện quét QR (cần Internet lần đầu)',6000);closeCCCD();return}
+ try{QR_STREAM=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});video.srcObject=QR_STREAM;await video.play();scanQR(video)}catch(e){toast('Không mở được camera: '+e.message,6000);closeCCCD()}}
+function scanQR(video){const canvas=document.createElement('canvas');const ctx=canvas.getContext('2d',{willReadFrequently:true});QR_TIMER=setInterval(()=>{if(!video.videoWidth)return;const w=Math.min(640,video.videoWidth),h=Math.round(video.videoHeight*w/video.videoWidth);canvas.width=w;canvas.height=h;ctx.drawImage(video,0,0,w,h);const img=ctx.getImageData(0,0,w,h);let res=null;try{res=jsQR(img.data,w,h,{inversionAttempts:'dontInvert'})}catch(e){}if(res&&res.data){const d=parseCCCD(res.data);if(d){R.form=Object.assign({},R.form,d);stopQR();toast('Đã đọc thông tin từ QR căn cước – hãy kiểm tra lại');closeCCCD(true)}}},250)}
+function parseCCCD(raw){const text=String(raw||'').trim();if(!text.includes('|'))return null;const p=text.split('|');const v=i=>(p[i]||'').trim();const o={};
+ if(v(0))o.cccd=v(0);if(v(2))o.name=v(2);if(v(5))o.address=v(5);if(v(4)==='Nam'||v(4)==='Nữ')o.gender=v(4);const d=parseVNDate(v(3));if(d)o.dob=d;return Object.keys(o).length?o:null}
+function applyCCCD(raw){const d=parseCCCD(raw);if(!d){toast('Mã QR không đúng định dạng căn cước');return false}const map={cccd:'h_cccd',name:'h_name',address:'h_addr',gender:'h_gender',dob:'h_dob'};Object.keys(d).forEach(k=>{const el=document.getElementById(map[k]);if(el)el.value=d[k]});return true}
+function parseVNDate(v){const m=String(v).match(/^(\d{2})\/?(\d{2})\/?(\d{4})$/);return m?`${m[3]}-${m[2]}-${m[1]}`:''}
 function stopQR(){if(QR_TIMER){clearInterval(QR_TIMER);QR_TIMER=null}if(QR_STREAM){QR_STREAM.getTracks().forEach(t=>t.stop());QR_STREAM=null}}
-function closeCCCD(){stopQR();go(R.id?'hform':'hh',{id:R.id})}
+function closeCCCD(){stopQR();const f=R.form,id=R.id;go('hform',{id});if(f){const set=(i,v)=>{const e=document.getElementById(i);if(e&&v!==undefined&&v!=='')e.value=v};set('h_code',f.code);set('h_name',f.name);set('h_cccd',f.cccd);set('h_dob',f.dob);set('h_gender',f.gender);set('h_phone',f.phone);set('h_phone2',f.phone2);set('h_addr',f.address);set('h_village',f.village);set('h_map',f.map);set('h_plot',f.plot);set('h_proj',f.project)}}
 /* ===== BIÊN BẢN & CHỮ KÝ ===== */
 const PADS={};
 function initPad(id,data){const c=$('#'+id);if(!c)return;const dpr=window.devicePixelRatio||1,r=c.getBoundingClientRect();c.width=r.width*dpr;c.height=r.height*dpr;const x=c.getContext('2d');x.scale(dpr,dpr);x.lineWidth=2.2;x.lineCap='round';x.strokeStyle='#111';let d=false,l=null;const P={c,x,has:!!data,w:r.width,h:r.height};PADS[id]=P;
@@ -286,7 +299,7 @@ async function syncNow(){const url=S.settings.url;if(!url)return toast('Chưa nh
   toast('✅ Đã gửi xong');render()}catch(e){toast('Lỗi gửi: '+e.message+' (dữ liệu vẫn an toàn trên máy)',7000);render()}}
 async function clearSynced(){const done=S.assets.filter(a=>a.synced);if(!done.length)return toast('Chưa có mục nào đã gửi Google Sheet');if(!confirm('Xóa '+done.length+' mục ĐÃ GỬI (kèm ảnh) khỏi máy? Hãy chắc chắn đã xuất file/gửi đủ.'))return;for(const a of done)await delPhoto(a.photoId);S.assets=S.assets.filter(a=>!a.synced);save();toast('Đã dọn dẹp');render()}
 /* ===== NHẬP DANH SÁCH HỘ ===== */
-const norm=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').trim();
+const norm=normText;
 function mapHeader(h){const n=norm(h);if(/ma ho so|^code$|ma hs/.test(n))return'code';if(/nguoi than|phone2|du phong/.test(n))return'phone2';if(/dien thoai|sdt|phone|so dt/.test(n))return'phone';if(/cccd|can cuoc|cmnd/.test(n))return'cccd';if(/chu ho|ho ten|^name$|ten ho|doi tuong/.test(n))return'name';if(/dia chi|address/.test(n))return'address';if(/thon|khu pho|village/.test(n))return'village';if(/to ban do|^map$/.test(n))return'map';if(/so thua|^thua$|^plot$/.test(n))return'plot';if(/du an|project/.test(n))return'project';return null}
 function parseCSV(t){t=t.replace(/^\ufeff/,'');const first=t.split(/\r?\n/)[0]||'';const d=(first.split(';').length>first.split(',').length)?';':(first.split('\t').length>first.split(',').length?'\t':',');const rows=[];let r=[],c='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];if(q){if(ch==='"'){if(t[i+1]==='"'){c+='"';i++}else q=false}else c+=ch}else if(ch==='"')q=true;else if(ch===d){r.push(c);c=''}else if(ch==='\n'){r.push(c);rows.push(r);r=[];c=''}else if(ch!=='\r')c+=ch}if(c!==''||r.length){r.push(c);rows.push(r)}return rows.filter(x=>x.some(y=>String(y).trim()!==''))}
 function importFile(inp){const f=inp.files[0];if(!f)return;const rd=new FileReader();rd.onload=async()=>{try{let list=[];const txt=String(rd.result);
